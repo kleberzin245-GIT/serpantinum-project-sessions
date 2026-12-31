@@ -4,7 +4,9 @@ import glob, json, os, re, shlex, shutil, sqlite3, subprocess, sys, tempfile
 
 TERMS = {"kitty": "--directory", "foot": "--working-directory", "alacritty": "--working-directory", "ghostty": "--working-directory"}
 SHELLS = {"bash", "zsh", "fish", "sh", "nu"}
-RISKY = {"sudo", "doas", "su", "rm", "dd", "mv", "pacman", "yay", "paru", "reboot", "shutdown", "poweroff", "systemctl", "kill", "pkill", "git"}
+VIEWERS = {"vim", "vi", "nano", "hx", "micro", "less", "man"}
+MONITORS = {"htop", "btop", "top", "yazi", "ranger"}
+DEV = {"npm run dev", "npm start", "pnpm dev", "yarn dev"}
 BROWSERS = ("helium", "chrom", "brave", "vivaldi", "firefox", "zen", "librewolf", "edge")
 
 def out(*a):
@@ -51,8 +53,21 @@ def nvim(pid):
             except ValueError: continue
             cur = d["cur"] if os.path.isfile(d["cur"]) else ""
             files = ([cur] if cur else []) + [f for f in d["all"] if f != cur and os.path.isfile(f)]
-            return d["cwd"], ["nvim"] + ([f"+{d['line']}"] if cur else []) + files
+            return d["cwd"], ["nvim"] + ([f"+{d['line']}"] if cur else []) + ["--"] + files
     return None
+
+def harmless(a, pid, d):
+    """The command to rerun, or [] to reopen only the folder."""
+    name = os.path.basename(a[0])
+    if " ".join(a) in DEV: return " ".join(a).split()
+    if name in MONITORS: return [name]
+    if name == "nvim" and OPT.get("nvim", True):
+        found = nvim(pid)
+        if found: return found[1]
+    if name in VIEWERS | {"nvim"}:
+        files = [x for x in a[1:] if x[0] not in "-+"]
+        return [name, "--", *files]
+    return []
 
 def terminal(term, pid):
     """One command per shell inside the terminal."""
@@ -63,8 +78,7 @@ def terminal(term, pid):
         fg = s["fg"]
         a, d = argv(fg), cwd(fg)
         if not a or os.path.basename(a[0]).lstrip("-") in SHELLS and len(a) == 1: a = []
-        elif os.path.basename(a[0]) == "nvim" and OPT.get("nvim", True): d, a = nvim(fg) or (d, a)
-        elif os.path.basename(a[0]) in RISKY: a = []   # never rerun on its own
+        else: a = harmless(a, fg, d); d = cwd(fg)
         flag = TERMS[term]
         cmd = [term, f"{flag}={d}"]
         if a and OPT.get("terminal", True):
@@ -113,7 +127,7 @@ def main():
             exe = exe[0].split(" ")[0] if exe else w["cmd"]
             url = url_for(app, title) if OPT.get("browser", True) else None
             base = shlex.quote(exe) if exe != w["cmd"] else exe
-            if url: cmds = [(f"{base} {shlex.quote(url)}", url, url)]
+            if url: cmds = [(f"{base} --new-window {shlex.quote(url)}", url, url)]
         if match: done.add((match[2], match[1]))
         for cmd, key, _ in cmds or [(w["cmd"], app, app)]:
             items.append({"cmd": cmd, "ws": w["ws"], "key": key, "app": app})

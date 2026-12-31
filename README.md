@@ -8,7 +8,7 @@ and the files open in Neovim, each in its workspace.
 - **Save all** or just **This workspace**
 - **Resume** without duplicating what is already open
 - **Update** and **Edit** your saves any time
-- Make it yours: opacity, blur, panel size, what gets restored and which apps to ignore
+- Make it yours: what gets restored and which apps to ignore
 
 ![Project Sessions](preview.png)
 
@@ -21,9 +21,11 @@ Click "Save all" or "This workspace", then "Resume". "Update" overwrites a save 
 Options are in Settings → Plugins → Project Sessions.
 
 ## Limits
-- Only the visible browser tab of each window is saved (read from local history).
-- Unsaved file changes are not restored. Commands such as sudo, rm and git are not rerun.
-- Blur needs a compositor that supports background blur, with blur turned on.
+- Terminal folders and commands are restored only in kitty, foot, Alacritty and Ghostty, on Hyprland, niri and Sway. Mango and Umbriel give no process id, so none are restored there.
+- Only editors, system monitors, file managers and `npm run dev`, `npm start`, `pnpm dev`, `yarn dev` are rerun. Anything else reopens the folder only.
+- When one terminal process has several windows, they all go to the workspace of the first.
+- Only the visible browser tab of each window is saved. Unsaved file changes are not restored.
+- A window that takes longer than the wait limit is not tracked by "Close".
 
 ## Requirements
 `python3` and `sh`. Optional: `nvim`, and the tool of your compositor (`hyprctl`, `niri` or `swaymsg`).

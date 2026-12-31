@@ -7,25 +7,17 @@ PluginMain {
     id: root
 
     property var sessions: []
-    property point clickAt: Qt.point(-1, -1)   // bar icon position
-    property var clickScreen: null
-    property var opened: ({})      // id -> windows the session opened
+        property var opened: ({})      // id -> windows the session opened
     property string busy: ""       // id of the session being opened
     property var queue: []
-    property var before: []
     property bool launching: false
 
-    Component.onCompleted: {
-        const list = copy(plugin.setting("sessions", []));
-        sessions = list.filter(s => !/^(Projeto|Área \d+)$/.test(s.name));
-        list.filter(s => sessions.indexOf(s) < 0).forEach(s => { s.name = nextName(); sessions = sessions.concat([s]); });
-        save(sessions);
-    }
+    Component.onCompleted: sessions = copy(plugin.setting("sessions", []))
 
     function opt(key, fallback) { return plugin.setting(key, fallback); }
     function nextName() {
         const n = sessions.map(s => /(\d+)$/.exec(s.name)).filter(m => m).map(m => Number(m[1]));
-        return opt("defaultName", "Save") + " " + (Math.max(0, ...n) + 1);
+        return opt("defaultName", plugin.t("save_name")) + " " + (Math.max(0, ...n) + 1);
     }
     // icon of the app with the most windows in the save
     function icon(s) {
@@ -64,7 +56,8 @@ PluginMain {
         scan(now => {
             // do not duplicate what is already open
             const have = now.map(x => x.key);
-            before = Array.from(ToplevelManager.toplevels.values);
+            claimed = [];
+            current = null;
             queue = s.items.filter(x => x.cmd.trim() && !(opt("skipOpen", true) && x.key && have.indexOf(x.key) >= 0)).sort((a, b) => a.ws - b.ws);
             launching = false;
             step.interval = 50;
@@ -78,36 +71,60 @@ PluginMain {
         const skip = String(opt("exclude", "")).toLowerCase().split(",").map(x => x.trim());
         const list = wins.filter(w => w.workspace >= 0 && skip.indexOf(w.appId.toLowerCase()) < 0).map(w => {
             const e = DesktopEntries.heuristicLookup(w.appId);
-            return { app: w.appId, title: w.title, ws: w.workspace + 1, cmd: e ? e.command.map(quote).join(" ") : w.appId };
+            return { app: w.appId, title: w.title, ws: w.workspace + 1, cmd: e ? e.command.map(quote).join(" ") : quote(w.appId) };
         });
         const started = plugin.exec(["python3", plugin.path + "/capture.py", JSON.stringify(list), JSON.stringify({ browser: opt("browserPage", true), terminal: opt("terminalCommand", true), nvim: opt("nvimFiles", true) })], (code, out, err) => {
             if (code !== 0) {
                 busy = "";
                 plugin.log.error(err);
-                plugin.notify("Project Sessions", "Could not read the windows. Check the plugin log.");
+                plugin.notify(plugin.t("title"), plugin.t("read_failed"));
                 return;
             }
             done(JSON.parse(out));
         });
         if (!started) {
             busy = "";
-            plugin.notify("Project Sessions", "Turn on the exec and compositor permissions.");
+            plugin.notify(plugin.t("title"), plugin.t("need_permissions"));
         }
     }
 
-    // switch workspace, start the app, wait for its window
+    property var claimed: []      // windows of the save being opened
+    property var seen: []         // windows that existed before the current app
+    property var current: null
+    property double deadline: 0
+
+    function appOf(item) {
+        return String(item.app || item.cmd.split(" ")[0].split("/").pop().replace(/'/g, "")).toLowerCase();
+    }
+    function stop() { queue = []; current = null; step.stop(); finish(); }
+
+    // switch workspace, start the app, wait for a new window with its app id
     Timer {
         id: step
         onTriggered: {
+            if (!plugin.permissions.has("exec")) return root.stop();
+            if (root.current) {
+                const app = root.appOf(root.current);
+                const win = Array.from(ToplevelManager.toplevels.values).find(t =>
+                    root.seen.indexOf(t) < 0 && root.claimed.indexOf(t) < 0 && String(t.appId).toLowerCase() === app);
+                if (!win && Date.now() < root.deadline) { interval = 200; return restart(); }
+                if (win) root.claimed = root.claimed.concat([win]);
+                root.current = null;
+                root.queue = root.queue.slice(1);
+                interval = 100;
+                return restart();
+            }
             if (!root.queue.length) return root.finish();
             const item = root.queue[0];
             if (!root.launching) {
                 if (plugin.compositor) plugin.compositor.focusWorkspace(item.ws - 1);
                 interval = 400;
             } else {
+                root.seen = Array.from(ToplevelManager.toplevels.values);
+                root.current = item;
+                root.deadline = Date.now() + Number(root.opt("timeout", 10)) * 1000;
                 Quickshell.execDetached(["sh", "-c", item.cmd]);
-                root.queue = root.queue.slice(1);
-                interval = Number(opt("delay", 2.5)) * 1000;
+                interval = 200;
             }
             root.launching = !root.launching;
             restart();
@@ -116,9 +133,9 @@ PluginMain {
 
     function finish() {
         const map = Object.assign({}, opened);
-        const fresh = Array.from(ToplevelManager.toplevels.values).filter(t => before.indexOf(t) < 0);
-        map[busy] = (map[busy] || []).concat(fresh);
+        map[busy] = (map[busy] || []).concat(claimed);
         opened = map;
+        claimed = [];
         busy = "";
     }
 
@@ -138,7 +155,7 @@ PluginMain {
         scan(items => {
             const chosen = only ? items.filter(x => x.ws === only) : items;
             if (!chosen.length) {
-                plugin.notify("Project Sessions", "There is nothing open to save here.");
+                plugin.notify(plugin.t("title"), plugin.t("nothing_open"));
                 return;
             }
             upsert({ id: id || String(Date.now()), name: name.trim() || nextName(), only: only || 0, items: chosen });

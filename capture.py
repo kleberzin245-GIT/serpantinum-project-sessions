@@ -52,22 +52,27 @@ def nvim(pid):
             try: d = json.loads(out("nvim", "--server", sock, "--remote-expr", expr))
             except ValueError: continue
             cur = d["cur"] if os.path.isfile(d["cur"]) else ""
-            files = ([cur] if cur else []) + [f for f in d["all"] if f != cur and os.path.isfile(f)]
+            files = ([cur] if cur else []) + [f for f in d["all"] if f != cur and os.path.exists(f)]
             return d["cwd"], ["nvim"] + ([f"+{d['line']}"] if cur else []) + ["--"] + files
     return None
 
 def harmless(a, pid, d):
     """The command to rerun, or [] to reopen only the folder."""
     name = os.path.basename(a[0])
-    if " ".join(a) in DEV: return " ".join(a).split()
-    if name in MONITORS: return [name]
+    if " ".join(a) in DEV: return " ".join(a).split(), d
+    if name in MONITORS: return [name], d
     if name == "nvim" and OPT.get("nvim", True):
         found = nvim(pid)
-        if found: return found[1]
+        if found:
+            folder, cmd = found
+            if cmd[-1] == "--":   # nothing listed: keep a folder given to nvim
+                dirs = [os.path.join(d, x) for x in a[1:] if x[0] not in "-+" and os.path.isdir(os.path.join(d, x))]
+                if dirs: cmd = cmd + [os.path.normpath(dirs[0])]
+            return cmd, folder
     if name in VIEWERS | {"nvim"}:
         files = [x for x in a[1:] if x[0] not in "-+"]
-        return [name, "--", *files]
-    return []
+        return [name, "--", *files], d
+    return [], d
 
 def terminal(term, pid):
     """One command per shell inside the terminal."""
@@ -78,7 +83,7 @@ def terminal(term, pid):
         fg = s["fg"]
         a, d = argv(fg), cwd(fg)
         if not a or os.path.basename(a[0]).lstrip("-") in SHELLS and len(a) == 1: a = []
-        else: a = harmless(a, fg, d); d = cwd(fg)
+        else: a, d = harmless(a, fg, d)
         flag = TERMS[term]
         cmd = [term, f"{flag}={d}"]
         if a and OPT.get("terminal", True):

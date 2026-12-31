@@ -13,7 +13,9 @@ and the files open in Neovim, each in its workspace.
 ![Project Sessions](preview.png)
 
 ## Install
-    serpantinum plugin link ./project-sessions
+    serpantinum plugin install kleberzin245-GIT/serpantinum-project-sessions
+For a local checkout, run `serpantinum plugin link .` inside it.
+
 Then add the "Sessions" module to the bar.
 
 ## Use

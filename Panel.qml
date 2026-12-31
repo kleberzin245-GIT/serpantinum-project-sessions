@@ -9,7 +9,10 @@ Popup {
     property string armed: ""    // action waiting for a second click
     readonly property var main: plugin ? plugin.main : null
 
-    function edit(s) { draft = JSON.parse(JSON.stringify(s)); }
+    function edit(s) {
+        draft = JSON.parse(JSON.stringify(s));
+        nameInput.text = draft.name;
+    }
     function store() { if (main && draft) main.upsert(draft); }
     function change(fn) {
         const d = JSON.parse(JSON.stringify(draft));
@@ -41,9 +44,9 @@ Popup {
                 font.bold: true
             }
             PluginInput {
+                id: nameInput
                 Layout.fillWidth: true
                 visible: root.draft !== null
-                text: root.draft ? root.draft.name : ""
                 placeholderText: plugin.t("name")
                 onTextEdited: { root.draft.name = text; root.store(); }
             }
@@ -137,8 +140,8 @@ Popup {
                 PluginButton {
                     text: plugin.t("this_workspace")
                     onClicked: {
-                        if (!root.main || !plugin.compositor) return;
-                        root.main.capture(newName.text, "", plugin.compositor.activeWorkspace + 1);
+                        if (!root.main) return;
+                        root.main.capture(newName.text, "", -1);
                         newName.text = "";
                     }
                 }

@@ -67,7 +67,12 @@ PluginMain {
 
     // read the open windows and how to resume each
     function scan(done) {
-        const wins = plugin.compositor ? plugin.compositor.windows : [];
+        if (!plugin.compositor) {
+            busy = "";
+            plugin.notify(plugin.t("title"), plugin.t("need_permissions"));
+            return;
+        }
+        const wins = plugin.compositor.windows;
         const skip = String(opt("exclude", "")).toLowerCase().split(",").map(x => x.trim());
         const list = wins.filter(w => w.workspace >= 0 && skip.indexOf(w.appId.toLowerCase()) < 0).map(w => {
             const e = DesktopEntries.heuristicLookup(w.appId);
@@ -150,9 +155,10 @@ PluginMain {
     function quote(a) { return "'" + String(a).replace(/'/g, "'\\''") + "'"; }
 
     // salva onde você parou; com id, atualiza uma sessão existente
-    // only = workspace number, 0 saves all
+    // only = workspace number, 0 saves all, -1 the current one
     function capture(name, id, only) {
         scan(items => {
+            if (only === -1) only = plugin.compositor.activeWorkspace + 1;
             const chosen = only ? items.filter(x => x.ws === only) : items;
             if (!chosen.length) {
                 plugin.notify(plugin.t("title"), plugin.t("nothing_open"));

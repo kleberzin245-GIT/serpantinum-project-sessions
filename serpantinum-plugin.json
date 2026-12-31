@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "id": "kaleb.project-sessions",
+  "name": "Project Sessions",
+  "version": "1.0.0",
+  "description": "Close everything, resume in one click: browser pages, terminal commands and Neovim files. Reads local browser history.",
+  "authors": [
+    "Kaleb"
+  ],
+  "license": "MIT",
+  "api": 1,
+  "serpantinum": ">=2.8.3",
+  "icon": "󰉋",
+  "permissions": [
+    "exec",
+    "compositor"
+  ],
+  "programs": [
+    "sh",
+    "python3",
+    {
+      "name": "nvim",
+      "optional": true
+    },
+    {
+      "name": "hyprctl",
+      "optional": true
+    },
+    {
+      "name": "niri",
+      "optional": true
+    },
+    {
+      "name": "swaymsg",
+      "optional": true
+    }
+  ],
+  "main": "Main.qml",
+  "contributes": {
+    "barModules": [
+      {
+        "id": "sessions",
+        "name": "Sessions",
+        "icon": "󰉋",
+        "face": "Face.qml"
+      }
+    ],
+    "windows": [
+      {
+        "id": "sessions",
+        "file": "Panel.qml"
+      }
+    ],
+    "settings": [
+      {
+        "key": "opacity",
+        "type": "number",
+        "label": "Panel opacity (%)",
+        "default": 60,
+        "min": 10,
+        "max": 100,
+        "step": 5
+      },
+      {
+        "key": "blur",
+        "type": "switch",
+        "label": "Blur behind the panel",
+        "default": true
+      },
+      {
+        "key": "panelWidth",
+        "type": "number",
+        "label": "Panel width",
+        "default": 500,
+        "min": 420,
+        "max": 900,
+        "step": 20
+      },
+      {
+        "key": "gap",
+        "type": "number",
+        "label": "Gap between bar and panel",
+        "default": 6,
+        "min": 0,
+        "max": 60,
+        "step": 2
+      },
+      {
+        "key": "showIcons",
+        "type": "switch",
+        "label": "Show app icons",
+        "default": true
+      },
+      {
+        "key": "defaultName",
+        "type": "text",
+        "label": "Default save name",
+        "default": "Save"
+      },
+      {
+        "key": "delay",
+        "type": "number",
+        "label": "Seconds to wait for each app",
+        "default": 2.5,
+        "min": 0.5,
+        "max": 15,
+        "step": 0.5,
+        "decimals": 1
+      },
+      {
+        "key": "skipOpen",
+        "type": "switch",
+        "label": "Do not reopen what is already open",
+        "default": true
+      },
+      {
+        "key": "closeOnResume",
+        "type": "switch",
+        "label": "Close the panel after Resume",
+        "default": true
+      },
+      {
+        "key": "browserPage",
+        "type": "switch",
+        "label": "Restore the browser page",
+        "default": true
+      },
+      {
+        "key": "terminalCommand",
+        "type": "switch",
+        "label": "Rerun terminal commands",
+        "default": true
+      },
+      {
+        "key": "nvimFiles",
+        "type": "switch",
+        "label": "Restore Neovim files",
+        "default": true
+      },
+      {
+        "key": "exclude",
+        "type": "text",
+        "label": "Apps to never save (app ids, comma separated)",
+        "default": ""
+      }
+    ]
+  }
+}

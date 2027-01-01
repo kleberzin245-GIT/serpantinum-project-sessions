@@ -81,7 +81,11 @@ DENY = {
     "labwc", "gapplication", "gtk-launch", "jshell", "jconsole", "cmake-gui",
     "gnome-disks", "winetricks", "lutris", "blender", "xwayland",
 }
-DENY_PREFIXES = ("gimp-console",)
+DENY_PREFIXES = ("gimp-console", "emacs", "xemacs")
+SCRIPTABLE_EDITORS = {
+    "emacs", "emacsclient", "xemacs", "xemacsclient",
+    "vim", "nvim", "vi", "gvim",
+}
 DESKTOP_WRAPPERS = {
     "env", "sh", "bash", "zsh", "fish", "dash", "sudo", "pkexec", "flatpak",
     "snap", "systemd-run", "uwsm", "uwsm-app", "nix", "nix-shell",
@@ -99,6 +103,10 @@ DANGEROUS_FLAG = re.compile(
     r"command-prefix|remote-debugging-pipe|disable-web-security)",
     re.I,
 )
+# Always rejected on desktop apps.  "--" is not listed here because it is a
+# normal end-of-options marker for a few launchers (e.g. mpv); it still has to
+# be declared in the app's .desktop entry because the blanket skip is gone.
+GENERIC_EXEC_FLAGS = {"-e", "-x", "-c", "-E"}
 FIELD_CODE = re.compile(r"^%[fFuUdDnNickvm]$")
 SCHEME_ARG = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._+-]*$")
@@ -287,9 +295,11 @@ def desktop_programs():
                 base_name = os.path.basename(main_tokens[0]).lower()
                 if not SAFE_NAME.fullmatch(base_name) or base_name in DESKTOP_WRAPPERS or is_denied(base_name):
                     continue
-                progs.add(base_name)
                 meta = info.setdefault(base_name, {"tokens": set(), "terminal": False})
-                if "TerminalEmulator" in categories.split(";"):
+                if (base_name in TERMS or base_name in UNSUPPORTED_TERMINALS
+                        or "TerminalEmulator" in categories.split(";")
+                        or "terminal" in base_name or "console" in base_name
+                        or base_name.endswith("term")):
                     meta["terminal"] = True
                 for ex in all_execs:
                     tokens = _exec_tokens(ex)
@@ -298,6 +308,12 @@ def desktop_programs():
                     if os.path.basename(tokens[0]).lower() != base_name:
                         continue
                     meta["tokens"].update(tokens[1:])
+    for name, meta in info.items():
+        if meta["terminal"]:
+            continue
+        if name in SCRIPTABLE_EDITORS or name.startswith(("emacs", "xemacs")):
+            continue
+        progs.add(name)
     _DESKTOP_CACHE = progs
     _DESKTOP_INFO = info
     return progs
@@ -333,6 +349,12 @@ def which_exe(token):
 def safe_exe_path(raw, real):
     if any(real == r.rstrip("/") or real.startswith(r) for r in SYSTEM_ROOTS):
         return True
+    # Bare names must resolve to a system path, so an earlier user-writable
+    # PATH entry cannot shadow nvim/xterm/etc.  Explicit paths outside the
+    # system roots are only accepted when PATH resolves the same basename to
+    # that exact file.
+    if "/" not in raw:
+        return False
     base = os.path.basename(raw)
     found = shutil.which(base)
     return bool(found and os.path.realpath(found) == real)
@@ -350,12 +372,18 @@ def resolve_exe(raw, base, browser=False):
         raise CmdError("unsupported", "invalid program name")
     found = shutil.which(raw)
     if found:
-        return os.path.realpath(found)
+        real = os.path.realpath(found)
+        if not safe_exe_path(raw, real):
+            raise CmdError("unsupported", "executable path is not allowed")
+        return real
     if browser:
         for alt in BROWSER_ALIASES.get(base, []):
             found = shutil.which(alt)
             if found and is_browser_name(alt):
-                return os.path.realpath(found)
+                real = os.path.realpath(found)
+                if not safe_exe_path(alt, real):
+                    raise CmdError("unsupported", "executable path is not allowed")
+                return real
     return None
 
 
@@ -399,22 +427,26 @@ def valid_file_arg(value):
 
 
 def validate_editor_args(args):
-    files = []
+    out = []
+    files = 0
     after_sep = False
     for a in args:
         if a == "--" and not after_sep:
             after_sep = True
+            out.append("--")
             continue
         if not after_sep and re.fullmatch(r"\+\d{1,7}", a):
+            out.append(a)
             continue
         if not after_sep and (a.startswith("-") or a.startswith("+")):
             raise CmdError("unsupported", "editor option not allowed")
         if not valid_file_arg(a):
             raise CmdError("unsupported", "bad file argument")
-        files.append(a)
-        if len(files) > 60:
+        files += 1
+        if files > 60:
             raise CmdError("unsupported", "too many files")
-    return (["--"] + files) if after_sep else files
+        out.append(a)
+    return out
 
 
 def validate_app_args(name, args):
@@ -429,10 +461,8 @@ def validate_app_args(name, args):
     for a in args:
         if not valid_file_arg(a):
             raise CmdError("unsupported", "bad argument")
-        if a == "--":
-            continue
         if a.startswith("-"):
-            if DANGEROUS_FLAG.match(a):
+            if a in GENERIC_EXEC_FLAGS or DANGEROUS_FLAG.match(a):
                 raise CmdError("unsupported", "flag not allowed")
             if a not in allowed:
                 raise CmdError("unsupported", "flag not allowed")

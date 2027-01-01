@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "kaleb.project-sessions",
   "name": "@title",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "@description",
   "authors": [
     "Kaleb"
@@ -122,7 +122,7 @@
         "key": "autoSaveName",
         "type": "text",
         "label": "@set_autoSaveName",
-        "default": "Auto Save"
+        "default": "Auto save"
       },
       {
         "key": "autoSaveInterval",

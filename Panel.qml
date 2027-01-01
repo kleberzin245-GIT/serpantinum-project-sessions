@@ -147,14 +147,14 @@ Popup {
     }
     function feedbackColor(kind) {
         if (kind === "ok") return plugin.theme.green;
-        if (kind === "warn") return plugin.theme.yellow;
+        if (kind === "warn") return plugin.theme.peach;
         if (kind === "error") return plugin.theme.red;
         if (kind === "info") return plugin.theme.blue;
         return plugin.theme.subtext0;
     }
     function transferColor(kind) {
         if (kind === "ok") return plugin.theme.green;
-        if (kind === "warn") return plugin.theme.yellow;
+        if (kind === "warn") return plugin.theme.peach;
         if (kind === "error") return plugin.theme.red;
         return plugin.theme.subtext0;
     }
@@ -203,6 +203,7 @@ Popup {
         const pid = String(copy.profile || "");
         copy.profile = root.main && root.main.profiles.some(p => p.id === pid) ? pid : "";
         root.draft = copy;
+        editNameInput.text = String(copy.name || "");
         root.editRev += 1;
         root.view = "edit";
         root.tab = "sessions";
@@ -214,6 +215,7 @@ Popup {
     }
     function cancelEdit() {
         root.draft = null;
+        editNameInput.text = "";
         root.view = "list";
         root.armed = "";
         root.editError = "";
@@ -320,8 +322,12 @@ Popup {
     }
     function resumeFromPanel(s) {
         if (!root.main || !s || root.main.busy || root.main.capturing) return;
-        root.main.open(s.id);
-        if (plugin.setting("closeOnResume", true) !== false) root.close();
+        if (root.main.open(s.id) && plugin.setting("closeOnResume", true) !== false) root.close();
+    }
+    function setProfileInput(value) {
+        const v = String(value || "");
+        root.profileInput = v;
+        profileInputField.text = v;
     }
     function openProfiles() {
         root.view = "profiles";
@@ -329,7 +335,7 @@ Popup {
         root.armed = "";
         root.profileError = "";
         root.renameProfileId = "";
-        root.profileInput = "";
+        root.setProfileInput("");
     }
     function profileErrorText(code) {
         if (code === "empty") return root.t("profile_err_empty");
@@ -348,18 +354,18 @@ Popup {
         }
         if (root.renameProfileId !== "") root.main.setFeedback("ok", root.t("profile_updated"));
         else root.main.setFeedback("ok", root.t("profile_created"));
-        root.profileInput = "";
+        root.setProfileInput("");
         root.renameProfileId = "";
         root.profileError = "";
     }
     function startRenameProfile(p) {
         root.renameProfileId = p.id;
-        root.profileInput = p.name;
+        root.setProfileInput(p.name);
         root.profileError = "";
     }
     function cancelRenameProfile() {
         root.renameProfileId = "";
-        root.profileInput = "";
+        root.setProfileInput("");
         root.profileError = "";
     }
     function deleteProfile(id) {
@@ -524,7 +530,7 @@ Popup {
     }
     function stateColor(state) {
         if (state === "ok") return plugin.theme.green;
-        if (state === "warn") return plugin.theme.yellow;
+        if (state === "warn") return plugin.theme.peach;
         if (state === "error") return plugin.theme.red;
         return plugin.theme.blue;
     }
@@ -612,7 +618,7 @@ Popup {
                 Rectangle {
                     Layout.preferredWidth: plugin.s(30)
                     Layout.preferredHeight: plugin.s(30)
-                    radius: plugin.s(8)
+                    radius: plugin.theme.borderRadius
                     color: Qt.alpha(plugin.theme.blue, 0.16)
                     PluginIcon {
                         anchors.centerIn: parent
@@ -640,10 +646,14 @@ Popup {
                         elide: Text.ElideRight
                     }
                 }
-                PluginIconButton {
-                    icon: "󰅖"
+                PluginButton {
+                    text: "×"
                     Layout.preferredWidth: plugin.s(30)
                     Layout.preferredHeight: plugin.s(30)
+                    horizontalPadding: plugin.s(4)
+                    textFontSize: plugin.s(18)
+                    accentColor: plugin.theme.surface1
+                    textColor: plugin.theme.text
                     onClicked: root.close()
                 }
             }
@@ -652,7 +662,7 @@ Popup {
                 visible: root.view === "list"
                 Layout.fillWidth: true
                 Layout.preferredHeight: plugin.s(32)
-                radius: plugin.s(8)
+                radius: plugin.theme.borderRadius
                 color: plugin.theme.surface0
 
                 RowLayout {
@@ -669,7 +679,7 @@ Popup {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: plugin.s(6)
+                            radius: plugin.theme.borderRadius
                             color: root.tab === modelData.id ? plugin.theme.surface2 : (tabHover.hovered ? Qt.alpha(plugin.theme.surface2, 0.45) : "transparent")
                             Behavior on color { ColorAnimation { duration: 120 } }
                             HoverHandler { id: tabHover; enabled: root.tab !== modelData.id }
@@ -702,10 +712,8 @@ Popup {
                 visible: root.main !== null && root.main.busy !== ""
                 Layout.fillWidth: true
                 Layout.preferredHeight: plugin.s(36)
-                radius: plugin.s(8)
-                color: Qt.alpha(plugin.theme.blue, 0.12)
-                border.color: Qt.alpha(plugin.theme.blue, 0.30)
-                border.width: 1
+                radius: plugin.theme.borderRadius
+                color: Qt.alpha(plugin.theme.blue, 0.16)
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: plugin.s(10)
@@ -736,10 +744,8 @@ Popup {
                 visible: root.feedbackVisible && root.feedbackText !== ""
                 Layout.fillWidth: true
                 implicitHeight: fbText.implicitHeight + plugin.s(12)
-                radius: plugin.s(7)
-                color: Qt.alpha(root.feedbackColor(root.feedbackKind), 0.13)
-                border.color: Qt.alpha(root.feedbackColor(root.feedbackKind), 0.32)
-                border.width: 1
+                radius: plugin.theme.borderRadius
+                color: Qt.alpha(root.feedbackColor(root.feedbackKind), 0.16)
                 PluginText {
                     id: fbText
                     anchors.left: parent.left
@@ -765,10 +771,11 @@ Popup {
                     Layout.fillWidth: true
                     spacing: plugin.s(6)
                     PluginInput {
+                        id: searchInput
                         Layout.fillWidth: true
                         placeholderText: root.t("search_placeholder")
                         maximumLength: 80
-                        text: root.search
+                        Component.onCompleted: text = root.search
                         onTextEdited: root.search = text
                     }
                     PluginButton {
@@ -798,9 +805,7 @@ Popup {
                                 width: filterChipText.implicitWidth + plugin.s(16)
                                 height: plugin.s(22)
                                 radius: plugin.s(11)
-                                color: active ? Qt.alpha(plugin.theme.blue, 0.26) : (chipHover.hovered ? plugin.theme.surface1 : plugin.theme.surface0)
-                                border.color: active ? Qt.alpha(plugin.theme.blue, 0.55) : "transparent"
-                                border.width: 1
+                                color: active ? Qt.alpha(plugin.theme.blue, 0.30) : (chipHover.hovered ? plugin.theme.surface1 : plugin.theme.surface0)
                                 Behavior on color { ColorAnimation { duration: 120 } }
                                 HoverHandler { id: chipHover }
                                 PluginText {
@@ -845,10 +850,8 @@ Popup {
                             visible: root.quickSession !== null && root.search.trim() === "" && root.profileFilter === ""
                             width: sessionsCol.width
                             height: plugin.s(60)
-                            radius: plugin.s(8)
-                            color: Qt.alpha(plugin.theme.blue, 0.10)
-                            border.color: Qt.alpha(plugin.theme.blue, 0.28)
-                            border.width: 1
+                            radius: plugin.theme.borderRadius
+                            color: Qt.alpha(plugin.theme.blue, 0.14)
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: plugin.s(10)
@@ -917,7 +920,7 @@ Popup {
                                     anchors.centerIn: parent
                                     text: root.main && root.main.sessions.length === 0 ? "󰉋" : "󰍉"
                                     font.pixelSize: plugin.s(24)
-                                    color: plugin.theme.overlay1
+                                    color: plugin.theme.subtext0
                                 }
                             }
                             PluginText {
@@ -939,7 +942,7 @@ Popup {
                                 visible: root.main !== null && root.main.sessions.length > 0
                                 Layout.alignment: Qt.AlignHCenter
                                 text: root.t("clear_search")
-                                onClicked: { root.search = ""; root.profileFilter = ""; }
+                                onClicked: { root.search = ""; searchInput.text = ""; root.profileFilter = ""; }
                             }
                         }
 
@@ -954,7 +957,7 @@ Popup {
                                 readonly property string profileLabel: root.main && modelData.profile ? root.main.profileName(modelData.profile) : ""
                                 width: sessionsCol.width
                                 height: plugin.s(58)
-                                radius: plugin.s(8)
+                                radius: plugin.theme.borderRadius
                                 color: Qt.alpha(cardHover.hovered ? plugin.theme.surface1 : plugin.theme.surface0, plugin.theme.elementOpacity)
                                 Behavior on color { ColorAnimation { duration: 120 } }
                                 HoverHandler { id: cardHover }
@@ -997,13 +1000,13 @@ Popup {
                                                 implicitWidth: autoBadge.implicitWidth + plugin.s(10)
                                                 implicitHeight: plugin.s(15)
                                                 radius: plugin.s(4)
-                                                color: Qt.alpha(plugin.theme.yellow, 0.18)
+                                                color: Qt.alpha(plugin.theme.peach, 0.18)
                                                 PluginText {
                                                     id: autoBadge
                                                     anchors.centerIn: parent
                                                     text: root.t("badge_auto")
-                                                    font.pixelSize: plugin.s(8)
-                                                    color: plugin.theme.yellow
+                                                    font.pixelSize: plugin.s(9)
+                                                    color: plugin.theme.peach
                                                 }
                                             }
                                             Rectangle {
@@ -1016,7 +1019,7 @@ Popup {
                                                     id: profBadge
                                                     anchors.centerIn: parent
                                                     text: profileLabel
-                                                    font.pixelSize: plugin.s(8)
+                                                    font.pixelSize: plugin.s(9)
                                                     color: plugin.theme.mauve
                                                 }
                                             }
@@ -1024,6 +1027,7 @@ Popup {
                                     }
                                     PluginIconButton {
                                         icon: "󰋼"
+                                        accentColor: plugin.theme.surface1
                                         Layout.preferredWidth: plugin.s(28)
                                         Layout.preferredHeight: plugin.s(28)
                                         onClicked: root.openDetail(modelData.id)
@@ -1137,7 +1141,7 @@ Popup {
                                 Layout.preferredWidth: plugin.s(50)
                                 Layout.preferredHeight: plugin.s(50)
                                 Rectangle { anchors.fill: parent; radius: width / 2; color: Qt.alpha(plugin.theme.surface1, 0.55) }
-                                PluginIcon { anchors.centerIn: parent; text: "󰥔"; font.pixelSize: plugin.s(22); color: plugin.theme.overlay1 }
+                                PluginIcon { anchors.centerIn: parent; text: "󰥔"; font.pixelSize: plugin.s(22); color: plugin.theme.subtext0 }
                             }
                             PluginText {
                                 Layout.fillWidth: true
@@ -1164,11 +1168,11 @@ Popup {
                                 readonly property string detailsText: root.historyDetails(modelData)
                                 readonly property bool clickable: root.historyEntryFor(modelData.sessionId) !== null
                                 readonly property color dotColor: modelData.ok === true ? plugin.theme.green
-                                    : (modelData.canceled === true ? plugin.theme.yellow
-                                    : (Number(modelData.opened || 0) > 0 ? plugin.theme.yellow : plugin.theme.red))
+                                    : (modelData.canceled === true ? plugin.theme.peach
+                                    : (Number(modelData.opened || 0) > 0 ? plugin.theme.peach : plugin.theme.red))
                                 width: historyCol.width
                                 height: histBody.implicitHeight + plugin.s(16)
-                                radius: plugin.s(8)
+                                radius: plugin.theme.borderRadius
                                 color: Qt.alpha(histHover.hovered && clickable ? plugin.theme.surface1 : plugin.theme.surface0, plugin.theme.elementOpacity)
                                 Behavior on color { ColorAnimation { duration: 120 } }
                                 HoverHandler { id: histHover }
@@ -1221,7 +1225,7 @@ Popup {
                                         Layout.alignment: Qt.AlignVCenter
                                         text: "󰁔"
                                         font.pixelSize: plugin.s(12)
-                                        color: plugin.theme.overlay1
+                                        color: plugin.theme.subtext0
                                     }
                                 }
                                 MouseArea {
@@ -1274,7 +1278,7 @@ Popup {
                         Layout.alignment: Qt.AlignHCenter
                         text: "󰋼"
                         font.pixelSize: plugin.s(26)
-                        color: plugin.theme.overlay1
+                        color: plugin.theme.subtext0
                     }
                     PluginText {
                         Layout.fillWidth: true
@@ -1318,10 +1322,8 @@ Popup {
                             readonly property var summary: { if (!sess) return null; void root.main.inspections; return root.inspectionSummary(sess.id); }
                             width: detailCol.width
                             height: summaryCol.implicitHeight + plugin.s(22)
-                            radius: plugin.s(9)
+                            radius: plugin.theme.borderRadius
                             color: Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
-                            border.color: Qt.alpha(plugin.theme.blue, 0.18)
-                            border.width: 1
 
                             ColumnLayout {
                                 id: summaryCol
@@ -1366,13 +1368,13 @@ Popup {
                                         implicitWidth: detailAutoBadge.implicitWidth + plugin.s(12)
                                         implicitHeight: plugin.s(18)
                                         radius: plugin.s(5)
-                                        color: Qt.alpha(plugin.theme.yellow, 0.18)
+                                        color: Qt.alpha(plugin.theme.peach, 0.18)
                                         PluginText {
                                             id: detailAutoBadge
                                             anchors.centerIn: parent
                                             text: root.t("badge_auto")
                                             font.pixelSize: plugin.s(9)
-                                            color: plugin.theme.yellow
+                                            color: plugin.theme.peach
                                         }
                                     }
                                     Rectangle {
@@ -1398,10 +1400,8 @@ Popup {
                                     visible: msg !== ""
                                     Layout.fillWidth: true
                                     implicitHeight: inspText.implicitHeight + plugin.s(10)
-                                    radius: plugin.s(7)
-                                    color: Qt.alpha(root.stateColor(state), 0.12)
-                                    border.color: Qt.alpha(root.stateColor(state), 0.28)
-                                    border.width: 1
+                                    radius: plugin.theme.borderRadius
+                                    color: Qt.alpha(root.stateColor(state), 0.16)
                                     PluginText {
                                         id: inspText
                                         anchors.left: parent.left
@@ -1532,19 +1532,17 @@ Popup {
                                     PluginText {
                                         text: root.tf(root.wsCount(root.detailSession, detailRow.modelData.ws) === 1 ? "items_count_one" : "items_count", { n: root.wsCount(root.detailSession, detailRow.modelData.ws) })
                                         font.pixelSize: plugin.s(9)
-                                        color: plugin.theme.overlay1
+                                        color: plugin.theme.subtext0
                                     }
                                 }
 
                                 Rectangle {
                                     visible: !detailRow.isHeader
                                     anchors.fill: parent
-                                    radius: plugin.s(8)
-                                    color: Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
-                                    border.width: detailRow.issue ? 1 : 0
-                                    border.color: detailRow.issue
-                                        ? Qt.alpha(detailRow.issue.error === "unavailable" ? plugin.theme.yellow : plugin.theme.red, 0.35)
-                                        : "transparent"
+                                    radius: plugin.theme.borderRadius
+                                    color: detailRow.issue
+                                        ? Qt.alpha(detailRow.issue.error === "unavailable" ? plugin.theme.peach : plugin.theme.red, 0.14)
+                                        : Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: plugin.s(10)
@@ -1579,7 +1577,7 @@ Popup {
                                                         id: itemWsBadge
                                                         anchors.centerIn: parent
                                                         text: "WS " + (detailRow.modelData.item ? (Number(detailRow.modelData.item.ws) || 1) : 1)
-                                                        font.pixelSize: plugin.s(8)
+                                                        font.pixelSize: plugin.s(9)
                                                         color: plugin.theme.subtext0
                                                     }
                                                 }
@@ -1597,7 +1595,7 @@ Popup {
                                                 elide: Text.ElideRight
                                                 text: detailRow.issue ? root.issueText(detailRow.issue.error) : ""
                                                 font.pixelSize: plugin.s(9)
-                                                color: detailRow.issue && detailRow.issue.error === "unavailable" ? plugin.theme.yellow : plugin.theme.red
+                                                color: detailRow.issue && detailRow.issue.error === "unavailable" ? plugin.theme.peach : plugin.theme.red
                                             }
                                         }
                                     }
@@ -1660,10 +1658,10 @@ Popup {
                             color: plugin.theme.subtext0
                         }
                         PluginInput {
+                            id: editNameInput
                             Layout.fillWidth: true
                             placeholderText: root.t("edit_name_placeholder")
                             maximumLength: 80
-                            text: root.draft ? root.draft.name : ""
                             onTextEdited: root.updateDraftField("name", text)
                         }
 
@@ -1717,12 +1715,14 @@ Popup {
                                     return list[index] ? String(list[index].app || "") : "";
                                 }
                                 readonly property bool hasIssue: root.draftItemIssue(index)
+                                onModelDataChanged: {
+                                    if (itemCmdInput) itemCmdInput.text = modelData ? String(modelData.cmd || "") : "";
+                                    if (itemAppInput) itemAppInput.text = modelData ? String(modelData.app || "") : "";
+                                }
                                 Layout.fillWidth: true
                                 implicitHeight: itemCol.implicitHeight + plugin.s(16)
-                                radius: plugin.s(8)
-                                color: Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
-                                border.width: hasIssue ? 1 : 0
-                                border.color: plugin.theme.red
+                                radius: plugin.theme.borderRadius
+                                color: hasIssue ? Qt.alpha(plugin.theme.red, 0.12) : Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
 
                                 ColumnLayout {
                                     id: itemCol
@@ -1768,6 +1768,7 @@ Popup {
                                         }
                                         PluginIconButton {
                                             icon: "󰆴"
+                                            accentColor: plugin.theme.surface1
                                             Layout.preferredWidth: plugin.s(28)
                                             Layout.preferredHeight: plugin.s(28)
                                             enabled: root.draft !== null && root.draft.items.length > 1 && !root.editSaving
@@ -1776,10 +1777,11 @@ Popup {
                                     }
 
                                     PluginInput {
+                                        id: itemCmdInput
                                         Layout.fillWidth: true
                                         placeholderText: root.t("edit_cmd_placeholder")
                                         maximumLength: root.main ? root.main.maxCmdLength : 4096
-                                        text: itemRow.modelData ? String(itemRow.modelData.cmd || "") : ""
+                                        Component.onCompleted: text = itemRow.modelData ? String(itemRow.modelData.cmd || "") : ""
                                         enabled: !root.editSaving
                                         borderColor: itemRow.hasIssue ? plugin.theme.red : Qt.alpha(plugin.theme.surface2, 0.6)
                                         onTextEdited: root.updateDraftItem(itemRow.index, "cmd", text)
@@ -1789,10 +1791,11 @@ Popup {
                                         Layout.fillWidth: true
                                         spacing: plugin.s(6)
                                         PluginInput {
+                                            id: itemAppInput
                                             Layout.fillWidth: true
                                             placeholderText: root.t("edit_app_placeholder")
                                             maximumLength: 64
-                                            text: itemRow.modelData ? String(itemRow.modelData.app || "") : ""
+                                            Component.onCompleted: text = itemRow.modelData ? String(itemRow.modelData.app || "") : ""
                                             enabled: !root.editSaving
                                             onTextEdited: root.updateDraftItem(itemRow.index, "app", text)
                                         }
@@ -1800,8 +1803,8 @@ Popup {
                                             Layout.preferredWidth: plugin.s(150)
                                             wrapMode: Text.WordWrap
                                             text: root.t("edit_app_hint")
-                                            font.pixelSize: plugin.s(8)
-                                            color: plugin.theme.overlay1
+                                            font.pixelSize: plugin.s(9)
+                                            color: plugin.theme.subtext0
                                         }
                                     }
 
@@ -1831,7 +1834,7 @@ Popup {
                             wrapMode: Text.WordWrap
                             text: root.t("edit_help")
                             font.pixelSize: plugin.s(9)
-                            color: plugin.theme.overlay1
+                            color: plugin.theme.subtext0
                         }
 
                         Item { Layout.fillWidth: true; Layout.preferredHeight: plugin.s(2) }
@@ -1873,7 +1876,7 @@ Popup {
                         onClicked: {
                             root.view = "list";
                             root.renameProfileId = "";
-                            root.profileInput = "";
+                            root.setProfileInput("");
                             root.profileError = "";
                             root.armed = "";
                         }
@@ -1892,10 +1895,11 @@ Popup {
                     Layout.fillWidth: true
                     spacing: plugin.s(6)
                     PluginInput {
+                        id: profileInputField
                         Layout.fillWidth: true
                         placeholderText: root.t("profile_name_placeholder")
                         maximumLength: 40
-                        text: root.profileInput
+                        Component.onCompleted: text = root.profileInput
                         onTextEdited: {
                             root.profileInput = text;
                             root.profileError = "";
@@ -1955,7 +1959,7 @@ Popup {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: "󰒓"
                                 font.pixelSize: plugin.s(22)
-                                color: plugin.theme.overlay1
+                                color: plugin.theme.subtext0
                             }
                             PluginText {
                                 Layout.fillWidth: true
@@ -1983,7 +1987,7 @@ Popup {
                                 readonly property string confirmKey: "p-del-" + modelData.id
                                 width: profilesCol.width
                                 height: profRowLayout.implicitHeight + plugin.s(16)
-                                radius: plugin.s(8)
+                                radius: plugin.theme.borderRadius
                                 color: Qt.alpha(profHover.hovered ? plugin.theme.surface1 : plugin.theme.surface0, plugin.theme.elementOpacity)
                                 Behavior on color { ColorAnimation { duration: 120 } }
                                 HoverHandler { id: profHover }
@@ -2000,7 +2004,7 @@ Popup {
                                     Rectangle {
                                         Layout.preferredWidth: plugin.s(26)
                                         Layout.preferredHeight: plugin.s(26)
-                                        radius: plugin.s(7)
+                                        radius: plugin.theme.borderRadius
                                         color: Qt.alpha(plugin.theme.mauve, 0.16)
                                         PluginIcon {
                                             anchors.centerIn: parent
@@ -2085,7 +2089,7 @@ Popup {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: exportCol.implicitHeight + plugin.s(22)
-                            radius: plugin.s(9)
+                            radius: plugin.theme.borderRadius
                             color: Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
                             ColumnLayout {
                                 id: exportCol
@@ -2120,10 +2124,11 @@ Popup {
                                     color: plugin.theme.subtext0
                                 }
                                 PluginInput {
+                                    id: exportPathInput
                                     Layout.fillWidth: true
                                     placeholderText: "~/project-sessions-backup.json"
                                     maximumLength: 1024
-                                    text: root.exportPath
+                                    Component.onCompleted: text = root.exportPath
                                     onTextEdited: {
                                         root.exportPath = text;
                                         root.exportArmed = false;
@@ -2139,8 +2144,8 @@ Popup {
                                             : (root.exportArmed ? root.t("confirm_overwrite") : root.t("export_action"))
                                         enabled: root.main !== null && !root.main.importing && !root.main.exporting
                                         opacity: enabled ? 1 : 0.55
-                                        accentColor: root.exportArmed ? Qt.alpha(plugin.theme.yellow, 0.28) : plugin.theme.blue
-                                        textColor: root.exportArmed ? plugin.theme.yellow : plugin.theme.crust
+                                        accentColor: root.exportArmed ? Qt.alpha(plugin.theme.peach, 0.28) : plugin.theme.blue
+                                        textColor: root.exportArmed ? plugin.theme.peach : plugin.theme.crust
                                         onClicked: {
                                             if (root.exportArmed) root.runExport(true);
                                             else root.runExport(false);
@@ -2154,7 +2159,7 @@ Popup {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: importCol.implicitHeight + plugin.s(22)
-                            radius: plugin.s(9)
+                            radius: plugin.theme.borderRadius
                             color: Qt.alpha(plugin.theme.surface0, plugin.theme.elementOpacity)
                             ColumnLayout {
                                 id: importCol
@@ -2189,10 +2194,11 @@ Popup {
                                     color: plugin.theme.subtext0
                                 }
                                 PluginInput {
+                                    id: importPathInput
                                     Layout.fillWidth: true
                                     placeholderText: "~/project-sessions-backup.json"
                                     maximumLength: 1024
-                                    text: root.importPath
+                                    Component.onCompleted: text = root.importPath
                                     onTextEdited: root.importPath = text
                                 }
                                 RowLayout {
@@ -2217,10 +2223,8 @@ Popup {
                             visible: root.transferMsg !== ""
                             Layout.fillWidth: true
                             implicitHeight: transferMsgText.implicitHeight + plugin.s(16)
-                            radius: plugin.s(8)
-                            color: Qt.alpha(msgColor, 0.12)
-                            border.color: Qt.alpha(msgColor, 0.30)
-                            border.width: 1
+                            radius: plugin.theme.borderRadius
+                            color: Qt.alpha(msgColor, 0.16)
                             PluginText {
                                 id: transferMsgText
                                 anchors.left: parent.left

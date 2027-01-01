@@ -60,7 +60,7 @@ PluginMain {
 
     function opt(key, fallback) { return plugin.setting(key, fallback); }
     function hasPerm(p) { return !!(plugin.permissions && plugin.permissions.has(p)); }
-    function canRestore() { hasPerm("exec") && hasPerm("compositor") && !!plugin.compositor; }
+    function canRestore() { return hasPerm("exec") && hasPerm("compositor") && !!plugin.compositor; }
     function syncSettings() {
         autoSaveOn = plugin.setting("autoSave", false) === true;
         reloadLists();
@@ -823,7 +823,7 @@ PluginMain {
             const existing = sessions.find(s => s.auto === true);
             if (existing && itemsSignature(existing.items) === itemsSignature(items)) return;
             const now = Date.now();
-            const nameBase = cleanName(opt("autoSaveName", "")) || plugin.t("auto_save_name", "Auto Save");
+            const nameBase = cleanName(opt("autoSaveName", "")) || plugin.t("auto_save_name", "Auto save");
             const s = {
                 id: existing ? existing.id : freshId(),
                 name: existing ? (cleanName(existing.name) || uniqueName(nameBase, existing.id)) : uniqueName(nameBase, ""),
@@ -902,20 +902,20 @@ PluginMain {
         const s = sessions.find(x => x.id === id);
         if (!s) {
             plugin.notify(plugin.t("title"), plugin.t("session_not_found", "Session not found"));
-            return;
+            return false;
         }
         if (busy) {
             if (busy !== id) plugin.notify(plugin.t("title"), plugin.t("busy_restore"));
-            return;
+            return false;
         }
         if (capturing) {
             setFeedback("warn", plugin.t("busy_restore"));
-            return;
+            return false;
         }
         if (!canRestore()) {
             plugin.notify(plugin.t("title"), plugin.t("need_permissions"));
             setFeedback("error", plugin.t("need_permissions"));
-            return;
+            return false;
         }
         restoreGeneration += 1;
         const gen = restoreGeneration;
@@ -994,6 +994,7 @@ PluginMain {
             abortRestore();
             setFeedback("error", plugin.t("read_failed"));
         }, false);
+        return true;
     }
 
     function nextRestoreStep() {

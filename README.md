@@ -24,8 +24,8 @@ Options are in Settings → Plugins → Project Sessions.
 
 ## Settings
 - **Appearance**: the popup uses the shell's native wallpaper blur and theme element opacity, following the shell theme. There is no plugin transparency/blur toggle; adjust blur and element opacity in the shell theme settings. When the shell theme is solid, the popup is solid.
-- **Auto save** (off by default): periodically captures the current windows into an “Auto Save” session, without interrupting you. The interval is in minutes (default 15, max 360) and the name is configurable.
-- **Quick resume** (menu bar): resumes the most recent saved session, preferring manual saves over Auto Save. It skips what is already open.
+- **Auto save** (off by default): periodically captures the current windows into an “Auto save” session, without interrupting you. The interval is in minutes (default 15, max 360) and the name is configurable.
+- **Quick resume** (menu bar): resumes the most recent saved session, preferring manual saves over Auto save. It skips what is already open.
 - **Save / Update / Edit / Delete**: normal session management; profiles assign sessions to a project or leave them unassigned.
 - **Transfer**: export a JSON file (sessions, profiles and recent history) or import one. Exports are versioned and safe to open elsewhere; imports validate commands and skip anything that is not allowed.
 - Other options control the restore timeout, whether already-open windows are skipped, whether the browser page/terminal command/nvim files are restored, which apps to exclude, and the default save name.

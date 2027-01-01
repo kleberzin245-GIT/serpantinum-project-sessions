@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "kaleb.project-sessions",
   "name": "@title",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "@description",
   "authors": [
     "Kaleb"
@@ -49,8 +49,8 @@
       {
         "id": "sessions",
         "file": "Panel.qml",
-        "width": 500,
-        "height": 440,
+        "width": 560,
+        "height": 560,
         "anchor": "bar"
       }
     ],
@@ -111,6 +111,40 @@
         "type": "text",
         "label": "@set_exclude",
         "default": ""
+      },
+      {
+        "key": "autoSave",
+        "type": "switch",
+        "label": "@set_autoSave",
+        "default": false
+      },
+      {
+        "key": "autoSaveName",
+        "type": "text",
+        "label": "@set_autoSaveName",
+        "default": "Auto Save"
+      },
+      {
+        "key": "autoSaveInterval",
+        "type": "number",
+        "default": 15,
+        "min": 1,
+        "max": 360,
+        "step": 1,
+        "label": "@set_autoSaveInterval"
+      }
+    ],
+    "menuItems": [
+      {
+        "id": "quick-resume",
+        "name": "@menu_quick_resume",
+        "icon": "󰑮",
+        "action": {
+          "ipc": "quickResume",
+          "args": [
+            "last"
+          ]
+        }
       }
     ]
   },

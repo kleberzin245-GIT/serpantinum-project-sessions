@@ -1904,7 +1904,7 @@ Popup {
                     }
                     PluginButton {
                         text: root.renameProfileId !== "" ? root.t("profile_save_name") : root.t("profile_add")
-                        enabled: root.main !== null && root.main.profiles.length < 50
+                        enabled: root.main !== null && (root.renameProfileId !== "" || root.main.profiles.length < 50)
                         opacity: enabled ? 1 : 0.55
                         accentColor: plugin.theme.blue
                         textColor: plugin.theme.crust

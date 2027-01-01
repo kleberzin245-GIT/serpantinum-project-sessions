@@ -21,7 +21,8 @@ MAX_CMD = 4096
 MAX_ITEMS = 100
 MAX_SESSIONS = 300
 MAX_FILE_BYTES = 2 * 1024 * 1024
-EXPORT_MAX_BYTES = 5 * 1024 * 1024
+MAX_TRANSFER_BYTES = 5 * 1024 * 1024
+MAX_STDIN_BYTES = 8 * 1024 * 1024
 HISTORY_LIMIT = 100
 EXPORT_VERSION = 2
 
@@ -30,6 +31,22 @@ TERMS = {
     "foot": "--working-directory",
     "alacritty": "--working-directory",
     "ghostty": "--working-directory",
+}
+# Terminal emulators that are not handled by TERMS.  They may only be opened
+# without arguments; passing commands/flags through them would bypass the
+# allowlist.  Desktop entries with Categories=TerminalEmulator are detected
+# dynamically as well.
+UNSUPPORTED_TERMINALS = {
+    "gnome-terminal", "gnome-terminal-server", "kgx", "konsole",
+    "xfce4-terminal", "xterm", "uxterm", "wezterm", "tilix", "terminator",
+    "qterminal", "lxterminal", "lxqt-terminal", "sakura", "st", "ptyxis",
+    "blackbox", "cool-retro-term", "urxvt", "rxvt", "termite", "footclient",
+    "rio", "contour", "hyper", "tabby", "terminology", "roxterm", "guake",
+    "tilda", "yakuake", "mlterm", "eterm", "aterm", "wayst", "mate-terminal",
+    "kitty-open",
+    "org.gnome.console", "org.gnome.terminal", "com.raggesilver.blackbox",
+    "org.wezfurlong.wezterm", "org.contourterminal.contour",
+    "io.elementary.terminal", "org.kde.konsole", "org.xfce.terminal",
 }
 SHELLS = {"bash", "zsh", "fish", "sh", "nu", "dash", "ksh", "tcsh", "csh"}
 EDITORS = {"nvim", "vim", "vi", "nano", "hx", "micro", "less", "man"}
@@ -59,7 +76,12 @@ DENY = {
     "timeout", "nice", "ionice", "strace", "gdb", "ssh", "scp", "nc",
     "ncat", "socat", "curl", "wget", "rm", "dd", "mv", "cp", "chmod",
     "chown", "kill", "pkill", "mkfs", "mount", "umount", "chroot",
+    # compositor control, launchers and tools that execute commands/scripts
+    "niri", "hyprctl", "hyprland", "sway", "swaymsg", "riverctl", "wayfire",
+    "labwc", "gapplication", "gtk-launch", "jshell", "jconsole", "cmake-gui",
+    "gnome-disks", "winetricks", "lutris", "blender", "xwayland",
 }
+DENY_PREFIXES = ("gimp-console",)
 DESKTOP_WRAPPERS = {
     "env", "sh", "bash", "zsh", "fish", "dash", "sudo", "pkexec", "flatpak",
     "snap", "systemd-run", "uwsm", "uwsm-app", "nix", "nix-shell",
@@ -88,6 +110,7 @@ REASONS = {
 HISTORY_KINDS = {"resume", "capture", "update"}
 
 _DESKTOP_CACHE = None
+_DESKTOP_INFO = {}
 
 
 class CmdError(Exception):
@@ -101,12 +124,16 @@ def emit(obj):
     print(json.dumps(obj, ensure_ascii=False))
 
 
+def reject_json_constant(_value):
+    raise ValueError("invalid JSON constant")
+
+
 def read_stdin_json():
     try:
-        raw = sys.stdin.read(4 * 1024 * 1024 + 1)
-        if len(raw) > 4 * 1024 * 1024:
+        raw = sys.stdin.read(MAX_STDIN_BYTES + 1)
+        if len(raw) > MAX_STDIN_BYTES:
             return None
-        return json.loads(raw) if raw.strip() else None
+        return json.loads(raw, parse_constant=reject_json_constant) if raw.strip() else None
     except Exception:
         return None
 
@@ -171,8 +198,28 @@ def split_cmd(cmd):
     return tokens
 
 
+def _exec_tokens(exec_line):
+    try:
+        tokens = shlex.split(exec_line, posix=True)
+    except ValueError:
+        return None
+    while tokens and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
+        tokens = tokens[1:]
+    return tokens or None
+
+
+def is_denied(name):
+    return name in DENY or any(name.startswith(p) for p in DENY_PREFIXES)
+
+
 def desktop_programs():
-    global _DESKTOP_CACHE
+    """Return visible .desktop programs and cache their declared arguments.
+
+    Only arguments that appear in the application's own desktop entry are
+    allowed later; this keeps captured commands working while rejecting
+    crafted flags/subcommands (e.g. --batch, -e, install-extension, spawn-sh).
+    """
+    global _DESKTOP_CACHE, _DESKTOP_INFO
     if _DESKTOP_CACHE is not None:
         return _DESKTOP_CACHE
     home = os.path.expanduser("~")
@@ -184,6 +231,7 @@ def desktop_programs():
         os.path.join(home, ".local/share/flatpak/exports/share/applications"),
     ]
     progs = set()
+    info = {}
     for base in dirs:
         if not os.path.isdir(base):
             continue
@@ -200,39 +248,70 @@ def desktop_programs():
                         text = f.read(65536)
                 except OSError:
                     continue
-                in_entry = False
+                section = ""
                 hidden = False
-                exec_line = ""
+                nodisplay = False
+                entry_type = ""
+                categories = ""
+                main_exec = ""
+                all_execs = []
                 for line in text.splitlines():
                     line = line.strip()
                     if line.startswith("[") and line.endswith("]"):
-                        in_entry = line == "[Desktop Entry]"
-                        if not in_entry and exec_line:
-                            break
+                        section = line[1:-1]
                         continue
-                    if not in_entry:
+                    if section == "Desktop Entry":
+                        if line.startswith("Hidden=") and line[7:].strip().lower() == "true":
+                            hidden = True
+                        elif line.startswith("NoDisplay=") and line[10:].strip().lower() == "true":
+                            nodisplay = True
+                        elif line.startswith("Type="):
+                            entry_type = line[5:].strip()
+                        elif line.startswith("Categories="):
+                            categories = line[11:].strip()
+                        elif line.startswith("Exec="):
+                            ex = line[5:].strip()
+                            if ex:
+                                all_execs.append(ex)
+                                if not main_exec:
+                                    main_exec = ex
+                    elif section.startswith("Desktop Action ") and line.startswith("Exec="):
+                        ex = line[5:].strip()
+                        if ex:
+                            all_execs.append(ex)
+                if hidden or nodisplay or (entry_type and entry_type != "Application"):
+                    continue
+                main_tokens = _exec_tokens(main_exec) if main_exec else None
+                if not main_tokens:
+                    continue
+                base_name = os.path.basename(main_tokens[0]).lower()
+                if not SAFE_NAME.fullmatch(base_name) or base_name in DESKTOP_WRAPPERS or is_denied(base_name):
+                    continue
+                progs.add(base_name)
+                meta = info.setdefault(base_name, {"tokens": set(), "terminal": False})
+                if "TerminalEmulator" in categories.split(";"):
+                    meta["terminal"] = True
+                for ex in all_execs:
+                    tokens = _exec_tokens(ex)
+                    if not tokens:
                         continue
-                    if line.startswith("Hidden=") and line[7:].strip().lower() == "true":
-                        hidden = True
-                    elif line.startswith("Exec=") and not exec_line:
-                        exec_line = line[5:].strip()
-                if hidden or not exec_line:
-                    continue
-                try:
-                    tokens = shlex.split(exec_line, posix=True)
-                except ValueError:
-                    continue
-                while tokens and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
-                    tokens = tokens[1:]
-                if not tokens:
-                    continue
-                base_name = os.path.basename(tokens[0]).lower()
-                if base_name in DESKTOP_WRAPPERS or base_name in DENY:
-                    continue
-                if SAFE_NAME.fullmatch(base_name):
-                    progs.add(base_name)
+                    if os.path.basename(tokens[0]).lower() != base_name:
+                        continue
+                    meta["tokens"].update(tokens[1:])
     _DESKTOP_CACHE = progs
+    _DESKTOP_INFO = info
     return progs
+
+
+def desktop_info(name):
+    desktop_programs()
+    return _DESKTOP_INFO.get(name, {"tokens": set(), "terminal": False})
+
+
+def is_terminal_program(name):
+    if name in UNSUPPORTED_TERMINALS:
+        return True
+    return bool(desktop_info(name).get("terminal"))
 
 
 def which_exe(token):
@@ -338,16 +417,35 @@ def validate_editor_args(args):
     return (["--"] + files) if after_sep else files
 
 
-def check_app_arg(a):
-    if not valid_file_arg(a):
-        raise CmdError("unsupported", "bad argument")
-    if a.startswith("-"):
-        if DANGEROUS_FLAG.match(a):
-            raise CmdError("unsupported", "flag not allowed")
-        return
-    if SCHEME_ARG.match(a):
-        if not valid_url(a):
-            raise CmdError("unsupported", "url scheme not allowed")
+def validate_app_args(name, args):
+    """Validate arguments for a visible desktop application.
+
+    Flags and literal positional tokens are accepted only when the app's own
+    .desktop entry declares them; arbitrary paths/URLs may be opened.  This
+    blocks command/script flags (--batch, -e, --install-extension, ...) and
+    compositor/launcher subcommands while keeping normal saved commands.
+    """
+    allowed = desktop_info(name).get("tokens", set())
+    for a in args:
+        if not valid_file_arg(a):
+            raise CmdError("unsupported", "bad argument")
+        if a == "--":
+            continue
+        if a.startswith("-"):
+            if DANGEROUS_FLAG.match(a):
+                raise CmdError("unsupported", "flag not allowed")
+            if a not in allowed:
+                raise CmdError("unsupported", "flag not allowed")
+            continue
+        if SCHEME_ARG.match(a):
+            if not valid_url(a):
+                raise CmdError("unsupported", "url scheme not allowed")
+            continue
+        if a in allowed:
+            continue
+        if "/" in a or a.startswith("~") or a in (".", ".."):
+            continue
+        raise CmdError("unsupported", "argument not allowed")
 
 
 def validate_browser_args(args):
@@ -431,7 +529,7 @@ def terminalize(argv):
 def validate_terminal(tokens, term):
     flag = TERMS[term]
     cwd = None
-    inner_str = None
+    inner = None
     i = 1
     while i < len(tokens):
         t = tokens[i]
@@ -446,21 +544,24 @@ def validate_terminal(tokens, term):
         elif t == "sh" and i + 2 < len(tokens) and tokens[i + 1] == "-c":
             script = tokens[i + 2]
             suffix = '; exec "${SHELL:-sh}"'
-            if script.endswith(suffix):
-                inner_str = script[:-len(suffix)]
+            if not script.endswith(suffix):
+                raise CmdError("unsupported", "terminal command not allowed")
+            try:
+                inner = validate_inner(split_cmd(script[:-len(suffix)]))
+            except CmdError:
+                inner = None
+            if not inner:
+                raise CmdError("unsupported", "terminal command not allowed")
+            i += 3
+            if i < len(tokens):
+                raise CmdError("unsupported", "terminal options not allowed")
             break
         else:
-            i += 1
+            raise CmdError("unsupported", "terminal options not allowed")
     cwd = clean_cwd(cwd)
     exe = resolve_exe(tokens[0], term)
     if not exe:
         raise CmdError("unavailable", term + " not installed")
-    inner = None
-    if inner_str:
-        try:
-            inner = validate_inner(split_cmd(inner_str))
-        except CmdError:
-            inner = None
     argv = [exe, f"{flag}={cwd}"]
     if inner:
         script = shlex.join(inner) + '; exec "${SHELL:-sh}"'
@@ -474,7 +575,7 @@ def validate_direct(tokens):
     base_low = base.lower()
     if "/" not in raw and not SAFE_NAME.fullmatch(raw):
         raise CmdError("unsupported", "invalid program name")
-    if base_low in DENY:
+    if is_denied(base_low):
         raise CmdError("unsupported", "program not allowed")
     dev = dev_form(tokens)
     if dev:
@@ -511,12 +612,18 @@ def validate_direct(tokens):
             raise CmdError("unavailable", base_low + " not installed")
         return "browser", [exe] + args
     progs = desktop_programs()
+    if is_terminal_program(base_low):
+        if tokens[1:]:
+            raise CmdError("unsupported", "terminal options not allowed")
+        exe = resolve_exe(raw, base_low)
+        if not exe:
+            raise CmdError("unavailable", base_low + " not installed")
+        return "app", [exe]
     if base_low in progs:
         args = [a for a in tokens[1:] if not FIELD_CODE.match(a)]
         if len(args) > 30:
             raise CmdError("unsupported", "too many arguments")
-        for a in args:
-            check_app_arg(a)
+        validate_app_args(base_low, args)
         exe = resolve_exe(raw, base_low)
         if not exe:
             raise CmdError("unavailable", base_low + " not installed")
@@ -725,6 +832,8 @@ def sanitize_session_import(raw, index, report):
         report["skippedSessions"] += 1
         return None
     items, seen_cmds = [], set()
+    if len(items_in) > MAX_ITEMS:
+        report["skippedItems"] += len(items_in) - MAX_ITEMS
     for raw_item in items_in[:MAX_ITEMS]:
         item, err = sanitize_item(raw_item)
         if err:
@@ -774,12 +883,12 @@ def cmd_import(path):
         size = os.path.getsize(target)
     except OSError:
         return {"ok": False, "error": "read_failed"}
-    if size > MAX_FILE_BYTES:
+    if size > MAX_TRANSFER_BYTES:
         return {"ok": False, "error": "too_large"}
     try:
         with open(target, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+            data = json.load(f, parse_constant=reject_json_constant)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, ValueError):
         return {"ok": False, "error": "bad_json"}
     except OSError:
         return {"ok": False, "error": "read_failed"}
@@ -788,9 +897,12 @@ def cmd_import(path):
     elif isinstance(data, dict):
         if "format" in data and data.get("format") != "project-sessions":
             return {"ok": False, "error": "wrong_format"}
-        ver = data.get("version")
-        if isinstance(ver, (int, float)) and not isinstance(ver, bool) and ver > EXPORT_VERSION:
-            return {"ok": False, "error": "newer_version"}
+        if "version" in data:
+            ver = data.get("version")
+            if isinstance(ver, bool) or not isinstance(ver, (int, float)):
+                return {"ok": False, "error": "wrong_format"}
+            if ver > EXPORT_VERSION:
+                return {"ok": False, "error": "newer_version"}
         if not isinstance(data.get("sessions"), list):
             return {"ok": False, "error": "wrong_format"}
         raw_sessions = data["sessions"]
@@ -798,9 +910,11 @@ def cmd_import(path):
         raw_history = data.get("history") if isinstance(data.get("history"), list) else []
     else:
         return {"ok": False, "error": "wrong_format"}
+    if len(raw_sessions) > MAX_SESSIONS:
+        return {"ok": False, "error": "too_many"}
     report = {"sessions": 0, "skippedSessions": 0, "skippedItems": 0, "issues": []}
     sessions, ids = [], set()
-    for i, raw in enumerate(raw_sessions[:MAX_SESSIONS]):
+    for i, raw in enumerate(raw_sessions):
         sess = sanitize_session_import(raw, i, report)
         if not sess:
             continue
@@ -865,25 +979,28 @@ def cmd_export(path, payload):
     except OSError:
         return {"ok": False, "error": "write_failed"}
     sessions = payload.get("sessions") if isinstance(payload.get("sessions"), list) else []
+    if len(sessions) > MAX_SESSIONS:
+        return {"ok": False, "error": "too_many"}
     profiles = sanitize_profiles(payload.get("profiles"))
     history = sanitize_history(payload.get("history"))
     doc = {
         "format": "project-sessions",
         "version": EXPORT_VERSION,
         "exportedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "sessions": sessions[:MAX_SESSIONS],
+        "sessions": sessions,
         "profiles": profiles,
         "history": history,
     }
     try:
         text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-    except (TypeError, ValueError):
+        size = len(text.encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
         return {"ok": False, "error": "bad_payload"}
-    if len(text.encode("utf-8")) > EXPORT_MAX_BYTES:
+    if size > MAX_TRANSFER_BYTES:
         return {"ok": False, "error": "too_large"}
     try:
         atomic_write(target, text, 0o600)
-    except OSError:
+    except (OSError, UnicodeError):
         return {"ok": False, "error": "write_failed"}
     return {
         "ok": True,
@@ -917,7 +1034,7 @@ def cmd_history_read(data_dir):
         if not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE_BYTES:
             return []
         with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            data = json.load(f, parse_constant=reject_json_constant)
     except Exception:
         return []
     if isinstance(data, dict):
@@ -929,12 +1046,23 @@ def cmd_history_write(data_dir, payload):
     d = valid_data_dir(data_dir)
     if d is None:
         return {"ok": False, "error": "bad_path"}
-    entries = payload.get("entries") if isinstance(payload, dict) else payload
+    if isinstance(payload, dict):
+        entries = payload.get("entries")
+    elif isinstance(payload, list):
+        entries = payload
+    else:
+        entries = None
+    if not isinstance(entries, list):
+        return {"ok": False, "error": "bad_payload"}
     clean = sanitize_history(entries)
     try:
+        text = json.dumps({"entries": clean}, ensure_ascii=False) + "\n"
+    except (TypeError, ValueError, UnicodeError):
+        return {"ok": False, "error": "bad_payload"}
+    try:
         os.makedirs(d, mode=0o700, exist_ok=True)
-        atomic_write(history_path(d), json.dumps({"entries": clean}, ensure_ascii=False) + "\n", 0o600)
-    except OSError:
+        atomic_write(history_path(d), text, 0o600)
+    except (OSError, UnicodeError):
         return {"ok": False, "error": "write_failed"}
     return {"ok": True, "count": len(clean)}
 
@@ -946,16 +1074,17 @@ def cmd_backup_sessions(data_dir, payload):
     sessions = payload.get("sessions") if isinstance(payload, dict) else payload
     if not isinstance(sessions, list):
         return {"ok": False, "error": "bad_payload"}
-    if len(sessions) > MAX_SESSIONS:
-        return {"ok": False, "error": "too_many"}
     try:
         text = json.dumps(sessions, ensure_ascii=False) + "\n"
-    except (TypeError, ValueError):
+        size = len(text.encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
         return {"ok": False, "error": "bad_payload"}
+    if size > MAX_STDIN_BYTES:
+        return {"ok": False, "error": "too_large"}
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
         atomic_write(os.path.join(d, "sessions.backup.json"), text, 0o600)
-    except OSError:
+    except (OSError, UnicodeError):
         return {"ok": False, "error": "write_failed"}
     return {"ok": True, "count": len(sessions), "path": os.path.join(d, "sessions.backup.json")}
 

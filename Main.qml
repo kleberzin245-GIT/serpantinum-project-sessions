@@ -8,6 +8,7 @@ PluginMain {
 
     readonly property string helperPath: plugin.path + "/helper.py"
     readonly property int maxCmdLength: 4096
+    readonly property int maxSessions: 300
     readonly property int historyLimit: 100
 
     property var sessions: []
@@ -290,6 +291,11 @@ PluginMain {
         const allowed = allowedRemovals || [];
         const old = sessions;
         const next = normalizeSessions(copyList(list));
+        if (next.length > maxSessions && next.length > old.length) {
+            setFeedback("error", tf("session_limit_reached", { n: maxSessions }));
+            if (cb) cb(false, "too_many_sessions");
+            return false;
+        }
         const removed = old.filter(s => next.every(n => n.id !== s.id));
         const unexpected = removed.filter(s => allowed.indexOf(s.id) < 0);
         if (unexpected.length > 0) {
@@ -1112,7 +1118,6 @@ PluginMain {
         step.stop();
         const id = busy;
         const name = resumeSessionName || busyName;
-        const gen = restoreGeneration;
         const failures = resumeFailures.slice();
         const skipped = resumeSkipped;
         const openedCount = resumeOpened;
@@ -1139,7 +1144,6 @@ PluginMain {
             setFeedback("error", settingsError);
         }
 
-        const total = failures.length + 1; // placeholder, not shown
         const feedbackName = name || plugin.t("title");
         if (canceled) {
             const text = tf("resume_canceled", { name: feedbackName, opened: openedCount });
@@ -1234,8 +1238,10 @@ PluginMain {
         });
 
         let addedSessions = 0;
+        let skippedOverflow = 0;
         asArray(res.sessions).forEach((raw, i) => {
             if (!raw || typeof raw !== "object") return;
+            if (baseSessions.length >= maxSessions) { skippedOverflow += 1; return; }
             const items = [];
             asArray(raw.items).forEach(it => {
                 if (!it || typeof it !== "object") return;
@@ -1301,6 +1307,9 @@ PluginMain {
                 report.sessions = addedSessions;
                 report.profiles = newProfiles.length - profilesBefore;
                 report.history = historyChanged ? res.history.length : 0;
+                if (skippedOverflow > 0) {
+                    report.skippedSessions = Number(report.skippedSessions || 0) + skippedOverflow;
+                }
                 cb({ ok: true, report: report });
             });
         });

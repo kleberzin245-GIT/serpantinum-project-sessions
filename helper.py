@@ -939,6 +939,27 @@ def cmd_history_write(data_dir, payload):
     return {"ok": True, "count": len(clean)}
 
 
+def cmd_backup_sessions(data_dir, payload):
+    d = valid_data_dir(data_dir)
+    if d is None:
+        return {"ok": False, "error": "bad_path"}
+    sessions = payload.get("sessions") if isinstance(payload, dict) else payload
+    if not isinstance(sessions, list):
+        return {"ok": False, "error": "bad_payload"}
+    if len(sessions) > MAX_SESSIONS:
+        return {"ok": False, "error": "too_many"}
+    try:
+        text = json.dumps(sessions, ensure_ascii=False) + "\n"
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad_payload"}
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        atomic_write(os.path.join(d, "sessions.backup.json"), text, 0o600)
+    except OSError:
+        return {"ok": False, "error": "write_failed"}
+    return {"ok": True, "count": len(sessions), "path": os.path.join(d, "sessions.backup.json")}
+
+
 # ---------------------------------------------------------------- entry point
 
 def run(argv):
@@ -955,6 +976,8 @@ def run(argv):
         emit(cmd_history_read(argv[2] if len(argv) > 2 else ""))
     elif cmd == "history_write":
         emit(cmd_history_write(argv[2] if len(argv) > 2 else "", read_stdin_json()))
+    elif cmd == "backup_sessions":
+        emit(cmd_backup_sessions(argv[2] if len(argv) > 2 else "", read_stdin_json()))
     else:
         emit({"ok": False, "error": "bad_command"})
 

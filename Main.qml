@@ -23,6 +23,8 @@ PluginMain {
     property bool autoSaveBusy: false
     property bool ready: false
     property int settingsRev: 0
+    property string settingsError: ""
+    property bool settingsBlocked: false
     property var lastFeedback: ({ kind: "", text: "", ts: 0 })
     property var inspections: ({})
 
@@ -44,8 +46,6 @@ PluginMain {
     property int restoreGeneration: 0
 
     Component.onCompleted: {
-        sessions = normalizeSessions(copyList(plugin.setting("sessions", [])));
-        profiles = normalizeProfiles(copyList(plugin.setting("profiles", [])));
         syncSettings();
         loadHistory();
         ready = true;
@@ -59,15 +59,16 @@ PluginMain {
 
     function opt(key, fallback) { return plugin.setting(key, fallback); }
     function hasPerm(p) { return !!(plugin.permissions && plugin.permissions.has(p)); }
-    function canRestore() { return hasPerm("exec") && hasPerm("compositor") && !!plugin.compositor; }
+    function canRestore() { hasPerm("exec") && hasPerm("compositor") && !!plugin.compositor; }
     function syncSettings() {
         autoSaveOn = plugin.setting("autoSave", false) === true;
-        settingsRev = settingsRev + 1;
+        reloadLists();
     }
     function setAutoSave(v) {
+        if (settingsBlocked) { setFeedback("error", settingsError); return; }
+        if (!reloadLists()) return;
         autoSaveOn = v === true;
         plugin.setSetting("autoSave", autoSaveOn);
-        settingsRev = settingsRev + 1;
     }
     function tf(key, args) {
         let s = plugin.t(key, key);
@@ -227,13 +228,110 @@ PluginMain {
         return out;
     }
 
-    function save(list) {
-        sessions = normalizeSessions(copyList(list));
-        plugin.setSetting("sessions", sessions);
+    function parseListValue(raw, key) {
+        if (raw === undefined || raw === null)
+            return { ok: false, error: key + "_null" };
+        let v = raw;
+        if (typeof v === "string") {
+            try { v = JSON.parse(v); }
+            catch (e) { return { ok: false, error: key + "_invalid_json" }; }
+        }
+        if (v === undefined || v === null)
+            return { ok: false, error: key + "_null" };
+        if (Array.isArray(v))
+            return { ok: true, value: v };
+        if (typeof v === "object") {
+            const n = v.length;
+            if (typeof n === "number" && isFinite(n) && n >= 0) {
+                const out = [];
+                for (let i = 0; i < n; i++) out.push(v[i]);
+                return { ok: true, value: out };
+            }
+        }
+        return { ok: false, error: key + "_not_list" };
     }
-    function saveProfiles(list) {
+
+    function reloadLists() {
+        const rs = parseListValue(plugin.setting("sessions", []), "sessions");
+        const rp = parseListValue(plugin.setting("profiles", []), "profiles");
+        if (!rs.ok || !rp.ok) {
+            settingsBlocked = true;
+            settingsError = rs.ok ? plugin.t("settings_profiles_invalid") : plugin.t("settings_sessions_invalid");
+            setFeedback("error", settingsError);
+            return false;
+        }
+        sessions = normalizeSessions(rs.value);
+        profiles = normalizeProfiles(rp.value);
+        settingsBlocked = false;
+        settingsError = "";
+        settingsRev++;
+        return true;
+    }
+
+    function backupSessions(oldList, cb) {
+        if (!plugin.dataDir) { cb(false, "no_data_dir"); return; }
+        const job = plugin.run(["python3", helperPath, "backup_sessions", plugin.dataDir], {
+            input: JSON.stringify({ sessions: oldList }),
+            timeout: 10000,
+            onExit: (code, out) => {
+                let res = null;
+                try { res = JSON.parse(out); } catch (e) { res = null; }
+                if (code === 0 && res && res.ok) cb(true, res);
+                else cb(false, res && res.error ? res.error : "backup_failed");
+            }
+        });
+        if (!job) cb(false, "no_perm");
+    }
+
+    function save(list, allowedRemovals, cb) {
+        if (settingsBlocked) { setFeedback("error", settingsError); if (cb) cb(false, "blocked"); return false; }
+        if (!reloadLists()) { if (cb) cb(false, "settings_invalid"); return false; }
+        if (list === undefined || list === null) { setFeedback("error", plugin.t("write_failed")); if (cb) cb(false, "invalid"); return false; }
+        const allowed = allowedRemovals || [];
+        const old = sessions;
+        const next = normalizeSessions(copyList(list));
+        const removed = old.filter(s => next.every(n => n.id !== s.id));
+        const unexpected = removed.filter(s => allowed.indexOf(s.id) < 0);
+        if (unexpected.length > 0) {
+            setFeedback("error", plugin.t("refused_remove_sessions"));
+            if (cb) cb(false, "would_remove");
+            return false;
+        }
+        const finish = () => {
+            sessions = next;
+            plugin.setSetting("sessions", sessions);
+            if (cb) cb(true);
+        };
+        if (removed.length === 0) {
+            finish();
+            return true;
+        }
+        backupSessions(old, (ok, err) => {
+            if (!ok) {
+                setFeedback("error", plugin.t("session_backup_failed"));
+                if (cb) cb(false, err || "backup_failed");
+                return false;
+            }
+            if (!reloadLists()) { if (cb) cb(false, "settings_invalid"); return false; }
+            if (JSON.stringify(sessions) !== JSON.stringify(old)) {
+                setFeedback("error", plugin.t("settings_changed_during_write"));
+                if (cb) cb(false, "conflict");
+                return false;
+            }
+            finish();
+            return true;
+        });
+        return true;
+    }
+
+    function saveProfiles(list, cb) {
+        if (settingsBlocked) { setFeedback("error", settingsError); if (cb) cb(false, "blocked"); return false; }
+        if (!reloadLists()) { if (cb) cb(false, "settings_invalid"); return false; }
+        if (list === undefined || list === null) { setFeedback("error", plugin.t("write_failed")); if (cb) cb(false, "invalid"); return false; }
         profiles = normalizeProfiles(copyList(list));
         plugin.setSetting("profiles", profiles);
+        if (cb) cb(true);
+        return true;
     }
     function nameTaken(name, excludeId) {
         const low = String(name || "").toLowerCase();
@@ -389,6 +487,11 @@ PluginMain {
                 setFeedback("warn", plugin.t("nothing_open"));
                 return;
             }
+            if (!reloadLists()) {
+                capturing = false;
+                setFeedback("error", settingsError);
+                return;
+            }
             const existing = editId ? sessions.find(x => x.id === editId) : null;
             const baseName = cleanName(name) || (existing ? existing.name : nextName());
             const finalName = uniqueName(baseName, existing ? existing.id : "");
@@ -409,17 +512,19 @@ PluginMain {
             const list = copyList(sessions);
             const i = list.findIndex(x => x.id === s.id);
             if (i < 0) list.push(s); else list[i] = s;
-            save(list);
-            capturing = false;
-            setFeedback("ok", tf(existing ? "updated_feedback" : "saved_feedback", { name: s.name, n: s.items.length }));
-            appendHistory({
-                kind: existing ? "update" : "capture",
-                sessionId: s.id,
-                name: s.name,
-                ok: true,
-                opened: s.items.length,
-                failed: 0,
-                skipped: 0
+            save(list, [], (ok) => {
+                if (!ok) { capturing = false; setFeedback("error", plugin.t("write_failed")); return; }
+                capturing = false;
+                setFeedback("ok", tf(existing ? "updated_feedback" : "saved_feedback", { name: s.name, n: s.items.length }));
+                appendHistory({
+                    kind: existing ? "update" : "capture",
+                    sessionId: s.id,
+                    name: s.name,
+                    ok: true,
+                    opened: s.items.length,
+                    failed: 0,
+                    skipped: 0
+                });
             });
         }, () => {
             capturing = false;
@@ -431,40 +536,51 @@ PluginMain {
     // ------------------------------------------------------------ profiles
 
     function addProfile(name) {
+        if (!reloadLists()) return { ok: false, code: "settings_invalid" };
         const n = cleanLabel(name, 40);
         if (!n) return { ok: false, code: "empty" };
         if (profiles.length >= 50) return { ok: false, code: "limit" };
         if (profiles.some(p => p.name.toLowerCase() === n.toLowerCase())) return { ok: false, code: "taken" };
         const p = { id: "p-" + String(Date.now()) + "-" + Math.floor(Math.random() * 1000), name: n };
-        saveProfiles(profiles.concat([p]));
+        if (!saveProfiles(profiles.concat([p]))) return { ok: false, code: "write_failed" };
         return { ok: true, id: p.id };
     }
     function renameProfile(id, name) {
+        if (!reloadLists()) return { ok: false, code: "settings_invalid" };
         const n = cleanLabel(name, 40);
         const p = profiles.find(x => x.id === id);
         if (!p) return { ok: false, code: "missing" };
         if (!n) return { ok: false, code: "empty" };
         if (profiles.some(x => x.id !== id && x.name.toLowerCase() === n.toLowerCase())) return { ok: false, code: "taken" };
         const list = copyList(profiles).map(x => x.id === id ? { id: x.id, name: n } : x);
-        saveProfiles(list);
+        if (!saveProfiles(list)) return { ok: false, code: "write_failed" };
         return { ok: true };
     }
     function removeProfile(id) {
+        if (!reloadLists()) { setFeedback("error", settingsError); return; }
         const p = profiles.find(x => x.id === id);
         if (!p) return;
-        saveProfiles(profiles.filter(x => x.id !== id));
-        let changed = false;
-        const list = copyList(sessions).map(s => {
-            if (s.profile === id) {
-                changed = true;
-                const c = Object.assign({}, s);
-                delete c.profile;
-                return c;
-            }
-            return s;
+        const nextProfiles = profiles.filter(x => x.id !== id);
+        const nextSessions = sessions.map(s => {
+            if (s.profile !== id) return s;
+            const c = Object.assign({}, s);
+            delete c.profile;
+            return c;
         });
-        if (changed) save(list);
-        setFeedback("ok", plugin.t("profile_removed"));
+        const finishProfiles = () => {
+            saveProfiles(nextProfiles, (ok) => {
+                if (ok) setFeedback("ok", plugin.t("profile_removed"));
+                else setFeedback("error", plugin.t("write_failed"));
+            });
+        };
+        if (JSON.stringify(nextSessions) === JSON.stringify(sessions)) {
+            finishProfiles();
+            return;
+        }
+        save(nextSessions, [], (ok) => {
+            if (!ok) { setFeedback("error", plugin.t("write_failed")); return; }
+            finishProfiles();
+        });
     }
 
     // ------------------------------------------------------------ session editing
@@ -499,6 +615,8 @@ PluginMain {
 
     function saveDraft(draft, cb) {
         if (capturing || busy) { cb({ ok: false, code: "busy" }); return; }
+        if (!reloadLists()) { cb({ ok: false, code: "settings_invalid" }); return; }
+        if (draft && draft.id && !sessions.some(x => x.id === draft.id)) { cb({ ok: false, code: "session_changed" }); return; }
         const name = cleanName(draft ? draft.name : "");
         if (!name) { cb({ ok: false, code: "name_empty" }); return; }
         const existing = draft && draft.id ? sessions.find(x => x.id === draft.id) : null;
@@ -538,18 +656,20 @@ PluginMain {
             const list = copyList(sessions);
             const idx = list.findIndex(x => x.id === s.id);
             if (idx < 0) list.push(s); else list[idx] = s;
-            save(list);
-            setFeedback("ok", tf(existing ? "updated_feedback" : "saved_feedback", { name: s.name, n: s.items.length }));
-            appendHistory({
-                kind: existing ? "update" : "capture",
-                sessionId: s.id,
-                name: s.name,
-                ok: true,
-                opened: s.items.length,
-                failed: 0,
-                skipped: 0
+            save(list, [], (ok) => {
+                if (!ok) { cb({ ok: false, code: "write_failed" }); return; }
+                setFeedback("ok", tf(existing ? "updated_feedback" : "saved_feedback", { name: s.name, n: s.items.length }));
+                appendHistory({
+                    kind: existing ? "update" : "capture",
+                    sessionId: s.id,
+                    name: s.name,
+                    ok: true,
+                    opened: s.items.length,
+                    failed: 0,
+                    skipped: 0
+                });
+                cb({ ok: true, id: s.id, name: s.name });
             });
-            cb({ ok: true, id: s.id, name: s.name });
         };
         validateItems(items, res => {
             if (!res.ok) {
@@ -567,6 +687,7 @@ PluginMain {
     }
 
     function duplicate(id) {
+        if (!reloadLists()) { setFeedback("error", settingsError); return ""; }
         const src = sessions.find(x => x.id === id);
         if (!src) return "";
         const now = Date.now();
@@ -584,27 +705,34 @@ PluginMain {
         const list = copyList(sessions);
         const i = list.findIndex(x => x.id === id);
         if (i >= 0) list.splice(i + 1, 0, s); else list.push(s);
-        save(list);
-        setFeedback("ok", tf("duplicated_feedback", { name: s.name }));
-        return s.id;
+        let wrote = false;
+        save(list, [], (ok) => {
+            wrote = ok;
+            if (ok) setFeedback("ok", tf("duplicated_feedback", { name: s.name }));
+            else setFeedback("error", plugin.t("write_failed"));
+        });
+        return wrote ? s.id : "";
     }
 
     function remove(id) {
+        if (!reloadLists()) { setFeedback("error", settingsError); return; }
         const s = sessions.find(x => x.id === id);
         if (!s) return;
         if (busy === id) stop();
-        save(copyList(sessions).filter(x => x.id !== id));
-        if (opened[id]) {
-            const map = Object.assign({}, opened);
-            delete map[id];
-            opened = map;
-        }
-        if (inspections[id]) {
-            const insp = Object.assign({}, inspections);
-            delete insp[id];
-            inspections = insp;
-        }
-        setFeedback("ok", tf("deleted_feedback", { name: s.name }));
+        save(copyList(sessions).filter(x => x.id !== id), [id], (ok) => {
+            if (!ok) { setFeedback("error", plugin.t("write_failed")); return; }
+            if (opened[id]) {
+                const map = Object.assign({}, opened);
+                delete map[id];
+                opened = map;
+            }
+            if (inspections[id]) {
+                const insp = Object.assign({}, inspections);
+                delete insp[id];
+                inspections = insp;
+            }
+            setFeedback("ok", tf("deleted_feedback", { name: s.name }));
+        });
     }
 
     function inspect(id) {
@@ -676,11 +804,16 @@ PluginMain {
     }
     function autoSave() {
         if (!ready || busy || capturing || autoSaveBusy) return;
+        if (settingsBlocked) return;
         if (!plugin.compositor || !hasPerm("exec")) return;
         autoSaveBusy = true;
         scan(items => {
             autoSaveBusy = false;
             if (!items.length) return;
+            if (!reloadLists()) {
+                plugin.log.warn("auto save skipped: settings invalid");
+                return;
+            }
             const existing = sessions.find(s => s.auto === true);
             if (existing && itemsSignature(existing.items) === itemsSignature(items)) return;
             const now = Date.now();
@@ -699,8 +832,10 @@ PluginMain {
             const list = copyList(sessions);
             const i = list.findIndex(x => x.id === s.id);
             if (i < 0) list.push(s); else list[i] = s;
-            save(list);
-            plugin.log.info("auto save updated (" + s.items.length + " items)");
+            save(list, [], (ok) => {
+                if (ok) plugin.log.info("auto save updated (" + s.items.length + " items)");
+                else plugin.log.warn("auto save write failed");
+            });
         }, () => {
             autoSaveBusy = false;
             plugin.log.warn("auto save scan failed");
@@ -716,7 +851,7 @@ PluginMain {
         repeat: true
         running: {
             void root.settingsRev;
-            return root.ready && root.autoSaveOn && root.hasPerm("exec") && root.hasPerm("compositor") && !!root.plugin.compositor;
+            return root.ready && !root.settingsBlocked && root.autoSaveOn && root.hasPerm("exec") && root.hasPerm("compositor") && !!root.plugin.compositor;
         }
         onTriggered: root.autoSave()
     }
@@ -991,13 +1126,17 @@ PluginMain {
         busy = "";
         busyName = "";
 
-        const idx = sessions.findIndex(x => x.id === id);
-        if (idx >= 0) {
-            const list = copyList(sessions);
-            const cur = Object.assign({}, list[idx]);
-            cur.lastUsedAt = Date.now();
-            list[idx] = cur;
-            save(list);
+        if (reloadLists()) {
+            const idx = sessions.findIndex(x => x.id === id);
+            if (idx >= 0) {
+                const list = copyList(sessions);
+                const cur = Object.assign({}, list[idx]);
+                cur.lastUsedAt = Date.now();
+                list[idx] = cur;
+                if (!save(list, [], null)) setFeedback("error", plugin.t("write_failed"));
+            }
+        } else {
+            setFeedback("error", settingsError);
         }
 
         const total = failures.length + 1; // placeholder, not shown
@@ -1070,6 +1209,7 @@ PluginMain {
     // ------------------------------------------------------------ transfer
 
     function mergeImport(res, cb) {
+        if (!reloadLists()) { cb({ ok: false, error: "settings_invalid" }); return; }
         const baseSessions = copyList(sessions);
         const usedIds = {};
         baseSessions.forEach(s => { usedIds[s.id] = true; });
@@ -1134,32 +1274,36 @@ PluginMain {
             addedSessions += 1;
         });
 
-        save(baseSessions);
-        saveProfiles(newProfiles);
+        save(baseSessions, [], (ok) => {
+            if (!ok) { cb({ ok: false, error: "write_failed" }); return; }
+            saveProfiles(newProfiles, (ok2) => {
+                if (!ok2) { cb({ ok: false, error: "write_failed" }); return; }
 
-        let historyChanged = false;
-        const importedHistory = asArray(res.history);
-        if (importedHistory.length) {
-            const known = {};
-            history.forEach(e => { known[e.id] = true; });
-            const merged = history.slice();
-            importedHistory.forEach(e => {
-                if (!e || !e.id || known[e.id]) return;
-                known[e.id] = true;
-                merged.push(e);
-                historyChanged = true;
+                let historyChanged = false;
+                const importedHistory = asArray(res.history);
+                if (importedHistory.length) {
+                    const known = {};
+                    history.forEach(e => { known[e.id] = true; });
+                    const merged = history.slice();
+                    importedHistory.forEach(e => {
+                        if (!e || !e.id || known[e.id]) return;
+                        known[e.id] = true;
+                        merged.push(e);
+                        historyChanged = true;
+                    });
+                    if (historyChanged) {
+                        merged.sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
+                        history = merged.slice(0, historyLimit);
+                        persistHistory();
+                    }
+                }
+                const report = Object.assign({}, res.report || {});
+                report.sessions = addedSessions;
+                report.profiles = newProfiles.length - profilesBefore;
+                report.history = historyChanged ? res.history.length : 0;
+                cb({ ok: true, report: report });
             });
-            if (historyChanged) {
-                merged.sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
-                history = merged.slice(0, historyLimit);
-                persistHistory();
-            }
-        }
-        const report = Object.assign({}, res.report || {});
-        report.sessions = addedSessions;
-        report.profiles = newProfiles.length - profilesBefore;
-        report.history = historyChanged ? res.history.length : 0;
-        cb({ ok: true, report: report });
+        });
     }
 
     function importData(path, cb) {

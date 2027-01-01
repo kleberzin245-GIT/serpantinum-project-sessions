@@ -288,6 +288,12 @@ Popup {
                 root.editError = root.t("edit_err_validation_failed");
             } else if (res.code === "no_perm") {
                 root.editError = root.t("need_permissions");
+            } else if (res.code === "settings_invalid") {
+                root.editError = root.t("edit_err_settings_invalid");
+            } else if (res.code === "write_failed") {
+                root.editError = root.t("edit_err_write_failed");
+            } else if (res.code === "session_changed") {
+                root.editError = root.t("edit_err_session_changed");
             } else {
                 root.editError = root.t("edit_err_generic");
             }
